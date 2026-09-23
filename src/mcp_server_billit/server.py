@@ -7,7 +7,9 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated
+from urllib.parse import quote
 
+from mcp import types
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from pydantic import Field
@@ -73,6 +75,42 @@ async def get_invoice(
     """
     return await ctx.request_context.lifespan_context.service.get_invoice(
         invoice_id, include_raw=include_raw
+    )
+
+
+@mcp.tool()
+async def download_invoice_pdf(
+    invoice_id: Annotated[int, Field(gt=0)],
+    ctx: Context[AppContext],
+) -> types.CallToolResult:
+    """Download the main PDF for one incoming or outgoing Billit invoice.
+
+    This is read-only. It resolves the invoice's OrderPDF FileID, retrieves the file from Billit's
+    Files API, validates the MIME type and PDF signature, and returns it as an embedded MCP
+    resource.
+    """
+    pdf = await ctx.request_context.lifespan_context.service.download_invoice_pdf(invoice_id)
+    resource_uri = (
+        f"billit://invoices/{invoice_id}/pdf/{quote(pdf.file_id, safe='')}/"
+        f"{quote(pdf.filename, safe='')}"
+    )
+    return types.CallToolResult(
+        content=[
+            types.EmbeddedResource(
+                resource=types.BlobResourceContents(
+                    uri=resource_uri,
+                    mime_type=pdf.mime_type,
+                    blob=pdf.content_base64,
+                )
+            )
+        ],
+        structured_content={
+            "invoice_id": pdf.invoice_id,
+            "file_id": pdf.file_id,
+            "filename": pdf.filename,
+            "mime_type": pdf.mime_type,
+            "size_bytes": pdf.size_bytes,
+        },
     )
 
 

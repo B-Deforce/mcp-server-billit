@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from mcp_server_billit.config import BillitConfig, BillitEnvironment
-from mcp_server_billit.errors import BillitSafetyError, BillitVerificationError
+from mcp_server_billit.errors import BillitSafetyError, BillitServerError, BillitVerificationError
 from mcp_server_billit.models import (
     CreateCustomer,
     CreateInvoiceInput,
@@ -32,11 +32,21 @@ class FakeClient:
             "Registered": True,
             "DocumentTypes": ["BISv3Invoice", "BISv3CreditNote"],
         }
+        self.file_payload: dict[str, Any] = {
+            "FileID": "00000000-0000-0000-0000-000000000001",
+            "FileName": "QS-244SC.pdf",
+            "MimeType": "application/pdf",
+            "FileContent": "JVBERi0xLjQKJUVPRgo=",
+        }
 
     async def get_invoice_raw(self, invoice_id: int) -> dict[str, Any]:
         if invoice_id == 654 and self.credit_note_payload is not None:
             return deepcopy(self.credit_note_payload)
         return deepcopy(self.payload)
+
+    async def get_file_raw(self, file_id: str) -> dict[str, Any]:
+        assert file_id == self.file_payload["FileID"]
+        return deepcopy(self.file_payload)
 
     async def find_invoices_by_payment_reference_raw(
         self, payment_reference: str, *, max_results: int
@@ -187,6 +197,33 @@ async def test_already_paid_invoice_is_idempotent(invoice_payload: dict[str, Any
 
     assert result.already_paid is True
     assert client.patch_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_download_invoice_pdf_returns_validated_content(
+    invoice_payload: dict[str, Any],
+) -> None:
+    client = FakeClient(invoice_payload)
+    service = BillitService(client)  # type: ignore[arg-type]
+
+    result = await service.download_invoice_pdf(1194146)
+
+    assert result.filename == "QS-244SC.pdf"
+    assert result.mime_type == "application/pdf"
+    assert result.size_bytes == 14
+    assert result.content_base64 == "JVBERi0xLjQKJUVPRgo="
+
+
+@pytest.mark.asyncio
+async def test_download_invoice_pdf_rejects_non_pdf_content(
+    invoice_payload: dict[str, Any],
+) -> None:
+    client = FakeClient(invoice_payload)
+    client.file_payload["FileContent"] = "bm90IGEgcGRm"
+    service = BillitService(client)  # type: ignore[arg-type]
+
+    with pytest.raises(BillitServerError, match="not a valid PDF"):
+        await service.download_invoice_pdf(1194146)
 
 
 @pytest.mark.asyncio

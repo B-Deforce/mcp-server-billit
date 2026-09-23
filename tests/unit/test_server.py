@@ -12,6 +12,7 @@ async def test_server_advertises_only_the_intended_tools() -> None:
         "check_peppol_recipient",
         "create_credit_note_from_invoice",
         "create_invoice",
+        "download_invoice_pdf",
         "find_invoices_by_customer_name",
         "find_invoices_by_payment_reference",
         "find_supplier_invoices_by_number",
@@ -34,6 +35,10 @@ async def test_server_advertises_only_the_intended_tools() -> None:
 
     unpaid = next(tool for tool in tools if tool.name == "list_unpaid_invoices")
     assert "read-only" in (unpaid.description or "").lower()
+
+    download = next(tool for tool in tools if tool.name == "download_invoice_pdf")
+    assert "read-only" in (download.description or "").lower()
+    assert "embedded mcp" in (download.description or "").lower()
 
     send = next(tool for tool in tools if tool.name == "send_invoice")
     assert "external side effect" in (send.description or "").lower()

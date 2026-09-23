@@ -20,9 +20,11 @@ ChatGPT on the web does not read your local stdio configuration. It connects to 
 use [Secure MCP Tunnel](https://help.openai.com/en/articles/12584461) if you specifically need to
 bridge a locally running server to a supported ChatGPT workspace.
 
-It exposes eighteen tools:
+It exposes nineteen tools:
 
 - `get_invoice`: retrieve one invoice by Billit's `OrderID`
+- `download_invoice_pdf`: download the main PDF for an incoming or outgoing invoice as an
+  embedded MCP resource
 - `find_invoices_by_payment_reference`: find outgoing invoices by an exact external/payment
   reference, such as a Shopify order number
 - `find_invoices_by_customer_name`: find outgoing invoices using a verified, case-insensitive
@@ -94,7 +96,8 @@ transports.
   rejects sales invoices and supplier credit notes instead of silently returning the wrong kind
   of document.
 - Supplier PDF and attachment metadata is returned as compact file references. Physical base64
-  file contents are not pulled into model context, and the complete Billit response remains
+  file contents are not pulled into model context by default; `download_invoice_pdf` retrieves one
+  explicitly requested main PDF as an embedded MCP resource. The complete Billit response remains
   opt-in through `include_raw`.
 - Send commands are single-invoice operations and are never retried automatically after an unknown
   outcome. The tool reads the invoice back and tells the operator to inspect Billit before retrying
@@ -458,6 +461,10 @@ async def main() -> None:
         invoice = await billit.get_invoice_raw(1194146)
         print(invoice["OrderNumber"])
 
+        pdf_reference = invoice["OrderPDF"]
+        pdf = await billit.get_file_raw(pdf_reference["FileID"])
+        print(pdf["FileName"])
+
 
 asyncio.run(main())
 ```
@@ -493,6 +500,7 @@ Never run integration tests against production.
 - [List incoming supplier invoices](https://docs.billit.be/docs/get-list-of-incoming-invoices)
 - [Retrieve an incoming invoice or credit note](https://docs.billit.be/docs/get-information-about-one-invoicecreditnote)
 - [Supplier invoice files](https://docs.billit.be/docs/get-files)
+- [Sales invoice files](https://docs.billit.be/docs/get-files-related-to-sales-invoices)
 - [Search parties](https://docs.billit.be/reference/party_getparties-1)
 - [Retrieve one order](https://docs.billit.be/reference/order_getorders_orderid)
 - [Patch one order](https://docs.billit.be/reference/order_patchorders-1)

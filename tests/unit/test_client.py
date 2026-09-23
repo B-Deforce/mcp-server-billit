@@ -36,6 +36,26 @@ async def test_get_uses_plural_path_and_required_headers(
 
 
 @pytest.mark.asyncio
+async def test_get_file_uses_files_endpoint_and_encodes_identifier() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.raw_path == b"/v1/files/file%2Fwith%20spaces"
+        return httpx.Response(
+            200,
+            json={
+                "FileID": "file/with spaces",
+                "FileName": "invoice.pdf",
+                "MimeType": "application/pdf",
+                "FileContent": "JVBERi0xLjQK",
+            },
+        )
+
+    async with BillitClient(config(), transport=httpx.MockTransport(handler)) as client:
+        result = await client.get_file_raw("file/with spaces")
+
+    assert result["FileName"] == "invoice.pdf"
+
+
+@pytest.mark.asyncio
 async def test_get_retries_transient_status_and_respects_retry_after(
     invoice_payload: dict[str, Any],
 ) -> None:

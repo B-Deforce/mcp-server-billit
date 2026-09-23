@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented here.
 
+## 0.7.0 - 2026-09-22
+
+- Add read-only `download_invoice_pdf`, which resolves `OrderPDF.FileID`, retrieves
+  `GET /v1/files/{FileID}`, validates the returned PDF, and exposes it as an embedded MCP resource.
+
 ## 0.6.0 - 2026-09-17
 
 - Add `mark_invoice_sent` to set `IsSent=true` on an outgoing sales invoice without email or

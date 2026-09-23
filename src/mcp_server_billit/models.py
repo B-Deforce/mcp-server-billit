@@ -70,6 +70,15 @@ class FileReference(APIModel):
     mime_type: str | None = None
 
 
+class DownloadedInvoicePdf(APIModel):
+    invoice_id: int
+    file_id: str
+    filename: str
+    mime_type: str
+    size_bytes: int
+    content_base64: str = Field(repr=False)
+
+
 class SupplierView(APIModel):
     supplier_id: int | None = None
     name: str | None = None

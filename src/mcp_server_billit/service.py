@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import unicodedata
 from datetime import date, datetime
 from uuid import uuid4
 
 from .client import BillitClient
 from .config import BillitEnvironment
-from .errors import BillitSafetyError, BillitVerificationError
+from .errors import (
+    BillitNotFoundError,
+    BillitSafetyError,
+    BillitServerError,
+    BillitVerificationError,
+)
 from .mappers import (
     create_invoice_to_billit,
     created_credit_note_from_billit,
@@ -34,6 +41,7 @@ from .models import (
     CreditNoteSendStatus,
     CreditNoteStatus,
     CustomerInvoiceSearchResult,
+    DownloadedInvoicePdf,
     InvoiceDeliveryMethod,
     InvoiceReferenceSearchResult,
     InvoiceSendStatus,
@@ -57,6 +65,59 @@ class BillitService:
     async def get_invoice(self, invoice_id: int, *, include_raw: bool = False) -> InvoiceView:
         raw = await self.client.get_invoice_raw(invoice_id)
         return invoice_from_billit(raw, include_raw=include_raw)
+
+    async def download_invoice_pdf(self, invoice_id: int) -> DownloadedInvoicePdf:
+        """Fetch and validate the main PDF for an incoming or outgoing invoice."""
+        order = await self.client.get_invoice_raw(invoice_id)
+        if str(order.get("OrderType", "")).lower() != "invoice":
+            raise BillitSafetyError(f"Order {invoice_id} is not an invoice; no PDF was downloaded.")
+
+        pdf = order.get("OrderPDF")
+        if not isinstance(pdf, dict):
+            raise BillitNotFoundError(f"Invoice {invoice_id} has no main PDF reference in Billit.")
+        file_id_value = pdf.get("FileID") or pdf.get("fileID") or pdf.get("file_id")
+        if not isinstance(file_id_value, str) or not file_id_value.strip():
+            raise BillitNotFoundError(f"Invoice {invoice_id} has no downloadable PDF FileID.")
+        file_id = file_id_value.strip()
+
+        raw_file = await self.client.get_file_raw(file_id)
+        returned_id = raw_file.get("FileID") or raw_file.get("fileID") or raw_file.get("file_id")
+        if returned_id is not None and str(returned_id) != file_id:
+            raise BillitServerError(
+                "Billit returned a file that did not match the requested FileID."
+            )
+
+        filename_value = raw_file.get("FileName") or raw_file.get("filename") or pdf.get("FileName")
+        filename = str(filename_value).strip() if filename_value is not None else ""
+        if not filename:
+            filename = f"invoice-{invoice_id}.pdf"
+        mime_value = raw_file.get("MimeType") or raw_file.get("mimeType") or pdf.get("MimeType")
+        mime_type = str(mime_value).strip().lower() if mime_value is not None else ""
+        if mime_type != "application/pdf":
+            raise BillitServerError(
+                f"Billit returned {mime_type or 'an unknown media type'} for invoice {invoice_id}; "
+                "expected application/pdf."
+            )
+
+        content_value = raw_file.get("FileContent") or raw_file.get("fileContent")
+        if not isinstance(content_value, str) or not content_value.strip():
+            raise BillitServerError("Billit returned the PDF reference without file content.")
+        content_base64 = "".join(content_value.split())
+        try:
+            content = base64.b64decode(content_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise BillitServerError("Billit returned invalid Base64 PDF content.") from None
+        if not content.startswith(b"%PDF-"):
+            raise BillitServerError("Billit returned content that is not a valid PDF file.")
+
+        return DownloadedInvoicePdf(
+            invoice_id=invoice_id,
+            file_id=file_id,
+            filename=filename,
+            mime_type=mime_type,
+            size_bytes=len(content),
+            content_base64=content_base64,
+        )
 
     async def find_invoices_by_payment_reference(
         self,

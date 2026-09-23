@@ -73,6 +73,15 @@ class BillitClient:
             raise BillitServerError("Billit returned an unexpected invoice response shape.")
         return value
 
+    async def get_file_raw(self, file_id: str) -> dict[str, Any]:
+        """Retrieve one Billit file, including its Base64-encoded content."""
+        encoded_file_id = quote(file_id, safe="")
+        response = await self._get_with_retries(f"/v1/files/{encoded_file_id}")
+        value = self._json(response)
+        if not isinstance(value, dict):
+            raise BillitServerError("Billit returned an unexpected file response shape.")
+        return value
+
     async def find_invoices_by_payment_reference_raw(
         self,
         payment_reference: str,
