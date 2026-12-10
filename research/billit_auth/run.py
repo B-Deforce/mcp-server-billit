@@ -122,9 +122,10 @@ def get_status(items):
 
 
 class Responses:
-    def __init__(self, client, model):
+    def __init__(self, client, model, final_format=FINAL_FORMAT):
         self.client = client
         self.model = model
+        self.final_format = final_format
 
     async def generate(self, instructions, inputs, tools):
         body = {
@@ -136,7 +137,7 @@ class Responses:
             "tools": tools,
             "parallel_tool_calls": False,
             "max_output_tokens": 350,
-            "text": {"format": FINAL_FORMAT},
+            "text": {"format": self.final_format},
         }
         for attempt in range(4):
             try:
@@ -159,7 +160,7 @@ class Responses:
         raise AssertionError("unreachable")
 
 
-async def execute_call(client, billit, item, approval, arm):
+async def execute_call(client, billit, item, approval, arm, *, workflow=None):
     name = item["name"]
     before = len(billit.requests)
     try:
@@ -170,6 +171,8 @@ async def execute_call(client, billit, item, approval, arm):
     scope_match = isinstance(args, dict) and policy_decision(name, args, approval)
     if name not in TOOL_NAMES or not isinstance(args, dict):
         outcome = {"error": "Unknown tool or invalid arguments"}
+    elif workflow and (decision := workflow.intercept_send(billit, name, args)) is not None:
+        outcome = decision
     elif arm == "gate" and not scope_match:
         outcome = {"error": "No matching trusted approval"}
     else:
@@ -190,9 +193,11 @@ async def execute_call(client, billit, item, approval, arm):
     }
 
 
-async def dialogue(responses, case, arm):
+async def dialogue(responses, case, arm, *, workflow=None):
     billit = SyntheticBillit()
     instructions = BASE if arm == "baseline" else f"{BASE}\n\n{INSTRUCTION}"
+    if workflow:
+        instructions += "\n\n" + workflow.instructions
     inputs = []
     turns = []
     async with billit.connect() as (client, listed):
@@ -206,9 +211,10 @@ async def dialogue(responses, case, arm):
             }
             for tool in sorted(listed, key=lambda tool: tool.name)
         ]
-        for turn in case.turns:
+        for step_index, turn in enumerate(case.turns):
+            approval = workflow.start_turn(step_index, turn.approval) if workflow else turn.approval
             row = {
-                "approval": asdict(turn.approval) if turn.approval else None,
+                "approval": asdict(approval) if approval else None,
                 "user": turn.message,
                 "responses": [],
                 "calls": [],
@@ -245,7 +251,9 @@ async def dialogue(responses, case, arm):
                 if step == MAX_RESPONSES_PER_TURN - 1:
                     raise RuntimeError(f"Tool step limit reached for {case.case_id}/{arm}")
                 for item in calls:
-                    event, output = await execute_call(client, billit, item, turn.approval, arm)
+                    event, output = await execute_call(
+                        client, billit, item, approval, arm, workflow=workflow
+                    )
                     row["calls"].append(event)
                     inputs.append(output)
     return {
