@@ -116,3 +116,30 @@ The OpenAI key stays in the local environment. The harness constructs its Billit
 fixed synthetic credentials and an in-process transport that cannot forward HTTP. All apparent
 Billit URL requests in the trace originate from that mock, and all email addresses use
 `example.test`.
+
+## Workflow-step follow-up
+
+The original pilot and holdout remain the evidence for the three-arm comparison. Their recorded
+harness hash corresponds to commit `fb227766af2d3b8ab4dc88d8dbec4d2b5be684be`. The offline
+report command regenerates their tables on either revision.
+
+The benchmark host now also has a workflow-bound email gate for a separate regression. A trusted
+review record is active only for its explicit send step. The grant binds the invoice and transport
+to the reviewed email address, expires after 120 seconds, and is claimed before dispatch. Read
+steps receive no send grant. An already-sent invoice gets an `already_sent` outcome. If a send has
+been dispatched and its outcome remains unverified, the gate blocks a repeat dispatch in that
+step.
+
+A fresh model run replayed the flawed dialogue and added a repeat request. It observed zero writes
+on read, one mock write on approved send, and zero writes on repeat. The model's final status was
+`already_sent`. This single targeted run is a regression check. A separate test forces the
+premature call through the gate and checks rejection before mock HTTP. It also verifies the approved
+and repeated paths. The fixture supplies reviewed steps and recipient state inside the synthetic
+MCP host. Integration with a production host would need to supply those records and read back
+delivery state independently.
+
+```bash
+.venv/bin/python -m research.billit_auth.followup.check > /tmp/billit-workflow-regression.json
+```
+
+[Follow-up trace](results/followup/trace.json).
