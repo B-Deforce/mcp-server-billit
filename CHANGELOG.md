@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented here.
 
+## 0.8.0
+
+- List Fast Input uploads, read the original PDF and preview a purchase invoice.
+- Save the reviewed expense and remove the source only after verifying the invoice and PDF.
+
 ## 0.7.0 - 2026-09-22
 
 - Add read-only `download_invoice_pdf`, which resolves `OrderPDF.FileID`, retrieves

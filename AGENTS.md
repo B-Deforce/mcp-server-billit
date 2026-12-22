@@ -86,8 +86,9 @@ or dumping an MCP configuration file when they could expose credentials.
 - Customer-name search must resolve verified customer PartyIDs before retrieving invoices. Do not
   introduce automatic fuzzy matching that can mix similarly named customers.
 - Supplier reads must filter `OrderDirection=Cost`; invoices and credit notes must remain distinct.
-  Supplier-name search must locally verify the match and query by exact PartyID. Supplier tools are
-  read-only and must not patch payment, approval, export, or `IsSent` state.
+  Supplier-name search must locally verify the match and query by exact PartyID. Supplier lookup tools are
+  read-only. Fast Input can save a reviewed purchase invoice and remove only its verified source.
+  Do not patch supplier payment, approval, export, or `IsSent` state.
 - Keep physical supplier PDF/XML contents out of default MCP responses. Return file references and
   keep the complete raw order opt-in.
 - Keep default tool responses compact and make privacy-heavy raw data opt-in.
