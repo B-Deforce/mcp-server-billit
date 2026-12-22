@@ -438,7 +438,13 @@ def fast_input_invoice_to_billit(
     invoice: FastInputInvoiceInput,
     pdf: DownloadedPdf,
 ) -> dict[str, Any]:
+    accounting: dict[str, Any] = {}
+    if invoice.account_code is not None:
+        accounting["AccountCode"] = invoice.account_code
+    if invoice.ventilation_code is not None:
+        accounting["VentilationCode"] = invoice.ventilation_code
     payload: dict[str, Any] = {
+        **accounting,
         "OrderType": "Invoice",
         "OrderDirection": "Cost",
         "OrderNumber": invoice.invoice_number,
@@ -453,6 +459,7 @@ def fast_input_invoice_to_billit(
         },
         "OrderLines": [
             {
+                **accounting,
                 "Description": line.description,
                 "Quantity": float(line.quantity),
                 "UnitPriceExcl": float(line.unit_price_excl),
@@ -464,6 +471,13 @@ def fast_input_invoice_to_billit(
     }
     if invoice.payment_reference:
         payload["PaymentReference"] = invoice.payment_reference
+    payment = invoice.recorded_payment
+    if payment is not None:
+        payload.update(
+            Paid=True,
+            PaidDate=f"{payment.paid_date.isoformat()}T00:00:00",
+            PaymentMethod=payment.method.value,
+        )
     return payload
 
 

@@ -60,7 +60,7 @@ mcp = MCPServer[AppContext](
         "Use get_invoice before proposing a payment-state change, delivery, or credit note. "
         "Never claim create_invoice sends an invoice: it only saves the invoice in Billit. "
         "Creating a credit note saves a full credit derived from an invoice but does not send it. "
-        "Existing supplier invoice and credit note tools are read-only. For Fast Input,  "
+        "Existing supplier invoice and credit note tools are read-only. For Fast Input, "
         "review the preview and obtain approval before saving and removing a queued file. "
         "Peppol sends require a successful document-specific recipient capability preflight."
     ),
@@ -478,6 +478,7 @@ async def preview_fast_input_purchase_invoice(
     Read the PDF first. Supply its reviewed invoice fields and an existing supplier PartyID.
     Show the proposed expense and queue removal to the user for approval. The preview validates
     the line total and checks for an existing bill with the same supplier and invoice number.
+    Include reviewed accounting codes, VAT total and any existing full payment when applicable.
     """
     service = ctx.request_context.lifespan_context.service
     return await service.preview_fast_input_purchase_invoice(upload_id, invoice)
@@ -494,8 +495,9 @@ async def save_fast_input_purchase_invoice(
 
     Call preview_fast_input_purchase_invoice, show the details, and obtain approval before this
     write. Pass the exact previewed arguments and revision. This creates a Cost invoice, verifies
-    the saved invoice and original PDF, then removes only the matching Fast Input upload. An
-    existing identical invoice can be reused. It does not send or pay the invoice. Review any
+    the saved expense, original PDF, and any provided accounting fields and recorded payment,
+    then removes only the matching Fast Input upload. An existing identical invoice can be reused.
+    Recording a prior payment does not move money or match a bank transaction. Review any
     verification or cleanup failure in Billit before retrying.
     """
     service = ctx.request_context.lifespan_context.service

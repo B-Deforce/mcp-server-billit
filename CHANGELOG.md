@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented here.
 
+## 0.9.0
+
+- Carry reviewed accounting and existing full-payment details through Fast Input expense creation.
+- Verify explicitly provided account, VAT, payment method and payment date before queue removal.
+
 ## 0.8.1
 
 - Deduplicate identical Fast Input entries by upload ID. Conflicting entries stop processing.

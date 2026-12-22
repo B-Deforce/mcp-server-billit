@@ -46,6 +46,8 @@ class BillitMock:
     calls: list[tuple[str, str]] = field(default_factory=list)
     saved: dict[str, Any] | None = None
     fail: str | None = None
+    expected_post_fields: dict[str, Any] = field(default_factory=dict)
+    readback_fields: dict[str, Any] = field(default_factory=dict)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         method, path = request.method, request.url.path
@@ -60,6 +62,8 @@ class BillitMock:
                     "PartyID": 33,
                     "PartyType": "Supplier",
                     "Name": "Example",
+                    "GLAccountCode": 615200,
+                    "VentilationCode": "55",
                 },
             )
         if path == "/v1/files/original" or path == "/v1/files/saved":
@@ -87,7 +91,14 @@ class BillitMock:
             assert data["OrderType"] == "Invoice" and data["OrderDirection"] == "Cost"
             assert data["OrderPDF"]["FileContent"] == PDF
             assert "FileID" not in data["OrderPDF"]
-            assert "Paid" not in data and "IsSent" not in data
+            assert "IsSent" not in data
+            if self.expected_post_fields:
+                assert {
+                    key: data.get(key) for key in self.expected_post_fields
+                } == self.expected_post_fields
+                assert "ToPay" not in data
+            else:
+                assert "Paid" not in data
             if self.fail == "post":
                 return httpx.Response(400, json={"description": "Example validation failure"})
             self.saved = data | {
@@ -95,6 +106,7 @@ class BillitMock:
                 "TotalIncl": 121,
                 "OrderPDF": {"FileID": "saved"},
             }
+            self.saved.update(self.readback_fields)
             return httpx.Response(200, json=99)
         if path == "/v1/orders/99":
             return httpx.Response(200, json=self.saved)
@@ -252,3 +264,103 @@ async def test_conflicting_queue_rows_cannot_be_saved_or_deleted() -> None:
                 preview_revision="0" * 64,
             )
     assert fake.calls == [("GET", "/v1/toProcess")]
+
+
+CARD_INVOICE = FastInputInvoiceInput.model_validate(
+    INPUT.model_dump()
+    | {
+        "account_code": 615200,
+        "ventilation_code": "55",
+        "expected_vat": "21",
+        "recorded_payment": {"paid_date": "2026-12-01", "method": "Visa"},
+    }
+)
+CARD_POST = {
+    "Paid": True,
+    "PaidDate": "2026-12-01T00:00:00",
+    "PaymentMethod": "Visa",
+    "AccountCode": 615200,
+    "VentilationCode": "55",
+}
+
+
+@pytest.mark.asyncio
+async def test_save_verifies_accounting_and_existing_card_payment_before_removal() -> None:
+    fake = BillitMock(expected_post_fields=CARD_POST, readback_fields={"ToPay": 0, "TotalVAT": 21})
+    async with make_client(fake) as client:
+        service = BillitService(client)
+        preview = await service.preview_fast_input_purchase_invoice(42, CARD_INVOICE)
+        assert preview.supplier_account_code == 615200
+        assert preview.supplier_ventilation_code == "55"
+        assert preview.invoice.recorded_payment == CARD_INVOICE.recorded_payment
+        saved = await service.save_fast_input_purchase_invoice(
+            42,
+            CARD_INVOICE,
+            preview_revision=preview.preview_revision,
+        )
+    assert saved.queue_removed
+    assert saved.verified_account_code == 615200
+    assert saved.verified_ventilation_code == "55"
+    assert saved.verified_vat == Decimal("21")
+    assert saved.verified_recorded_payment == CARD_INVOICE.recorded_payment
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        {"Paid": False},
+        {"PaidDate": "2026-12-02T00:00:00"},
+        {"PaymentMethod": "Wired"},
+        {"ToPay": 1},
+        {"AccountCode": 615100},
+        {"VentilationCode": "21"},
+        {"TotalVAT": 20},
+        {"OrderLines": [{"AccountCode": 615100}]},
+    ],
+)
+async def test_accounting_or_payment_mismatch_leaves_upload(mismatch: dict[str, Any]) -> None:
+    fake = BillitMock(
+        expected_post_fields=CARD_POST,
+        readback_fields={"ToPay": 0, "TotalVAT": 21} | mismatch,
+    )
+    async with make_client(fake) as client:
+        service = BillitService(client)
+        preview = await service.preview_fast_input_purchase_invoice(42, CARD_INVOICE)
+        with pytest.raises(BillitVerificationError, match="Fast Input upload was not removed"):
+            await service.save_fast_input_purchase_invoice(
+                42,
+                CARD_INVOICE,
+                preview_revision=preview.preview_revision,
+            )
+    assert fake.queue == [UPLOAD]
+    assert all(method != "DELETE" for method, _ in fake.calls)
+
+
+@pytest.mark.asyncio
+async def test_wrong_source_vat_fails_before_any_request() -> None:
+    fake = BillitMock()
+    async with make_client(fake) as client:
+        service = BillitService(client)
+        with pytest.raises(BillitSafetyError, match="line VAT"):
+            await service.preview_fast_input_purchase_invoice(
+                42,
+                CARD_INVOICE.model_copy(update={"expected_vat": Decimal("0")}),
+            )
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_adding_a_payment_after_preview_requires_fresh_approval() -> None:
+    fake = BillitMock()
+    async with make_client(fake) as client:
+        service = BillitService(client)
+        preview = await service.preview_fast_input_purchase_invoice(42, INPUT)
+        added = INPUT.model_copy(update={"recorded_payment": CARD_INVOICE.recorded_payment})
+        with pytest.raises(BillitSafetyError, match="fresh preview"):
+            await service.save_fast_input_purchase_invoice(
+                42,
+                added,
+                preview_revision=preview.preview_revision,
+            )
+    assert all(method == "GET" for method, _ in fake.calls)
