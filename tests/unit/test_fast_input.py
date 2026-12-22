@@ -13,6 +13,7 @@ import pytest
 from mcp_server_billit import BillitClient, BillitConfig, BillitEnvironment
 from mcp_server_billit.errors import (
     BillitSafetyError,
+    BillitServerError,
     BillitValidationError,
     BillitVerificationError,
 )
@@ -217,3 +218,37 @@ async def test_stale_preview_and_production_gate_cannot_write() -> None:
         with pytest.raises(BillitSafetyError, match="Production writes are disabled"):
             await service.save_fast_input_purchase_invoice(42, INPUT, preview_revision="0" * 64)
     assert all(method == "GET" for method, _ in fake.calls)
+
+
+@pytest.mark.asyncio
+async def test_queue_collapses_identical_rows_before_paging_and_saving() -> None:
+    other = {"UploadID": 41, "FileID": "original", "Invalid": False}
+    fake = BillitMock(queue=[UPLOAD.copy(), other, UPLOAD.copy(), other.copy()])
+    async with make_client(fake) as client:
+        service = BillitService(client)
+        listed = await service.list_fast_input_documents(max_results=1, offset=1)
+        assert [item.upload_id for item in listed.items] == [41]
+        assert listed.next_offset is None
+        preview = await service.preview_fast_input_purchase_invoice(42, INPUT)
+        saved = await service.save_fast_input_purchase_invoice(
+            42,
+            INPUT,
+            preview_revision=preview.preview_revision,
+        )
+        assert saved.queue_removed
+        assert fake.queue == [other, other]
+        assert fake.calls.count(("DELETE", "/v1/toProcess/42")) == 1
+
+
+@pytest.mark.asyncio
+async def test_conflicting_queue_rows_cannot_be_saved_or_deleted() -> None:
+    fake = BillitMock(queue=[UPLOAD.copy(), UPLOAD | {"FileID": "different"}])
+    async with make_client(fake) as client:
+        service = BillitService(client)
+        with pytest.raises(BillitServerError, match="conflicting records"):
+            await service.save_fast_input_purchase_invoice(
+                42,
+                INPUT,
+                preview_revision="0" * 64,
+            )
+    assert fake.calls == [("GET", "/v1/toProcess")]
