@@ -82,6 +82,35 @@ class BillitClient:
             raise BillitServerError("Billit returned an unexpected file response shape.")
         return value
 
+    async def list_fast_input_raw(self) -> list[dict[str, Any]]:
+        response = await self._get_with_retries("/v1/toProcess")
+        result = self._json(response)
+        if not isinstance(result, list) or any(not isinstance(item, dict) for item in result):
+            raise BillitServerError("Billit returned an unexpected Fast Input response.")
+        return result
+
+    async def get_party_raw(self, party_id: int) -> dict[str, Any]:
+        response = await self._get_with_retries(f"/v1/parties/{party_id}")
+        result = self._json(response)
+        if not isinstance(result, dict):
+            raise BillitServerError("Billit returned an unexpected party response.")
+        return result
+
+    async def save_purchase_invoice_raw(
+        self,
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> int:
+        return await self._create_order_raw(
+            payload,
+            operation="save-purchase-invoice",
+            idempotency_key=idempotency_key,
+        )
+
+    async def delete_fast_input(self, upload_id: int) -> None:
+        await self._write("DELETE", f"/v1/toProcess/{upload_id}", operation="delete-fast-input")
+
     async def find_invoices_by_payment_reference_raw(
         self,
         payment_reference: str,
@@ -168,12 +197,15 @@ class BillitClient:
         invoice_number: str,
         *,
         max_results: int = 10,
+        supplier_id: int | None = None,
     ) -> dict[str, Any]:
         escaped_number = invoice_number.replace("'", "''")
         odata_filter = (
             "OrderType eq 'Invoice' and OrderDirection eq 'Cost' "
             f"and OrderNumber eq '{escaped_number}'"
         )
+        if supplier_id is not None:
+            odata_filter += f" and CounterParty/PartyID eq {supplier_id}"
         response = await self._get_with_retries(
             "/v1/orders",
             params={
@@ -462,7 +494,7 @@ class BillitClient:
         path: str,
         *,
         operation: str,
-        json_body: dict[str, Any],
+        json_body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         idempotency_key: str | None = None,
     ) -> httpx.Response:

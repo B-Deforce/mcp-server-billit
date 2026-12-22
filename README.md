@@ -519,3 +519,21 @@ Never run integration tests against production.
 
 The distribution name `mcp-server-billit` is provisional. Confirm package-name availability before
 publishing it to a package index.
+
+
+### Process one Fast Input purchase invoice
+
+1. Call `list_fast_input_documents`, then `get_fast_input_document` with its upload ID.
+2. Review the original PDF. Call `preview_fast_input_purchase_invoice` with the upload ID and
+   the invoice number, existing supplier PartyID, dates, currency, gross total and line amounts.
+3. After approving the preview, call `save_fast_input_purchase_invoice` with the same upload ID,
+   invoice fields and preview revision. It returns an expense OrderID and queue cleanup status.
+
+This workflow handles PDF purchase invoices with an existing supplier and line totals that sum
+to the stated gross total using per-line VAT rounding. The tool compares the stored expense and
+PDF before deleting the queue item. A matching existing expense can be reused after verification.
+If Billit cannot verify the save or cleanup, review the expense and queue in Billit before retrying.
+The operation does not approve, pay or send the expense.
+
+See the [queue API](https://api.billit.be/swagger/docs/v1) and
+[order / PDF reference](https://docs.billit.be/reference/order-1).

@@ -70,13 +70,27 @@ class FileReference(APIModel):
     mime_type: str | None = None
 
 
-class DownloadedInvoicePdf(APIModel):
-    invoice_id: int
+class DownloadedPdf(APIModel):
     file_id: str
     filename: str
     mime_type: str
     size_bytes: int
     content_base64: str = Field(repr=False)
+
+
+class DownloadedInvoicePdf(DownloadedPdf):
+    invoice_id: int
+
+
+class FastInputItem(APIModel):
+    upload_id: int = Field(gt=0, validation_alias="UploadID")
+    file_id: str | None = Field(default=None, validation_alias="FileID")
+    invalid: bool = Field(default=False, validation_alias="Invalid")
+
+
+class FastInputList(APIModel):
+    items: list[FastInputItem]
+    next_offset: int | None = None
 
 
 class SupplierView(APIModel):
@@ -327,3 +341,45 @@ class CreatedInvoice(APIModel):
     invoice_number: str
     idempotency_key: str
     sent: bool = False
+
+
+class FastInputInvoiceInput(APIModel):
+    supplier_id: int = Field(gt=0, description="Existing Billit supplier PartyID.")
+    invoice_number: str = Field(min_length=1, max_length=100)
+    issue_date: date
+    due_date: date
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    expected_total: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    lines: list[CreateInvoiceLine] = Field(min_length=1, max_length=500)
+    payment_reference: str | None = Field(default=None, max_length=250)
+
+    @field_validator("invoice_number", mode="before")
+    @classmethod
+    def strip_invoice_number(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> FastInputInvoiceInput:
+        if self.due_date < self.issue_date:
+            raise ValueError("due_date must be on or after issue_date")
+        return self
+
+
+class FastInputInvoicePreview(APIModel):
+    upload_id: int
+    file_id: str
+    filename: str
+    supplier_name: str
+    supplier_vat_number: str | None = None
+    invoice: FastInputInvoiceInput
+    existing_order_id: int | None = None
+    preview_revision: str
+
+
+class FastInputSaveResult(APIModel):
+    upload_id: int
+    order_id: int
+    invoice_number: str
+    created: bool
+    queue_removed: bool
+    cleanup_error: str | None = None

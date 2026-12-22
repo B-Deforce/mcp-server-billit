@@ -13,6 +13,8 @@ from .models import (
     CreditNoteStatus,
     CustomerInvoiceSearchResult,
     CustomerView,
+    DownloadedPdf,
+    FastInputInvoiceInput,
     FileReference,
     InvoiceAddress,
     InvoiceDeliveryMethod,
@@ -430,6 +432,39 @@ def _supplier_document_summary(data: dict[str, Any]) -> SupplierDocumentSummary:
         pdf=_file_reference(pdf_data) if isinstance(pdf_data, dict) else None,
         attachment_count=attachment_count,
     )
+
+
+def fast_input_invoice_to_billit(
+    invoice: FastInputInvoiceInput,
+    pdf: DownloadedPdf,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "OrderType": "Invoice",
+        "OrderDirection": "Cost",
+        "OrderNumber": invoice.invoice_number,
+        "SupplierID": invoice.supplier_id,
+        "OrderDate": invoice.issue_date.isoformat(),
+        "ExpiryDate": invoice.due_date.isoformat(),
+        "Currency": invoice.currency,
+        "OrderPDF": {
+            "FileName": pdf.filename,
+            "MimeType": pdf.mime_type,
+            "FileContent": pdf.content_base64,
+        },
+        "OrderLines": [
+            {
+                "Description": line.description,
+                "Quantity": float(line.quantity),
+                "UnitPriceExcl": float(line.unit_price_excl),
+                "VATPercentage": float(line.vat_percentage),
+                **({"Reference": line.reference} if line.reference else {}),
+            }
+            for line in invoice.lines
+        ],
+    }
+    if invoice.payment_reference:
+        payload["PaymentReference"] = invoice.payment_reference
+    return payload
 
 
 def create_invoice_to_billit(invoice: CreateInvoiceInput) -> dict[str, Any]:

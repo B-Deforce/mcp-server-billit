@@ -22,6 +22,10 @@ from .models import (
     CreditNoteSendStatus,
     CreditNoteStatus,
     CustomerInvoiceSearchResult,
+    FastInputInvoiceInput,
+    FastInputInvoicePreview,
+    FastInputList,
+    FastInputSaveResult,
     InvoiceDeliveryMethod,
     InvoiceReferenceSearchResult,
     InvoiceSendStatus,
@@ -56,7 +60,8 @@ mcp = MCPServer[AppContext](
         "Use get_invoice before proposing a payment-state change, delivery, or credit note. "
         "Never claim create_invoice sends an invoice: it only saves the invoice in Billit. "
         "Creating a credit note saves a full credit derived from an invoice but does not send it. "
-        "Supplier-invoice and supplier-credit-note tools are read-only. "
+        "Existing supplier invoice and credit note tools are read-only. For Fast Input,  "
+        "review the preview and obtain approval before saving and removing a queued file. "
         "Peppol sends require a successful document-specific recipient capability preflight."
     ),
     lifespan=app_lifespan,
@@ -418,4 +423,84 @@ async def send_invoice(
     return await ctx.request_context.lifespan_context.service.send_invoice(
         invoice_id,
         transport=transport,
+    )
+
+
+@mcp.tool()
+async def list_fast_input_documents(
+    ctx: Context[AppContext],
+    max_results: Annotated[int, Field(ge=1, le=100)] = 20,
+    offset: Annotated[int, Field(ge=0)] = 0,
+) -> FastInputList:
+    """Read the Billit Fast Input queue (Snelle invoer), newest upload ID first.
+
+    Return upload IDs, file references and invalid flags. Use next_offset to read more.
+    This is read-only and does not return document contents.
+    """
+    return await ctx.request_context.lifespan_context.service.list_fast_input_documents(
+        max_results=max_results,
+        offset=offset,
+    )
+
+
+@mcp.tool()
+async def get_fast_input_document(
+    upload_id: Annotated[int, Field(gt=0)],
+    ctx: Context[AppContext],
+) -> types.CallToolResult:
+    """Read the original PDF for a single Fast Input upload ID as an embedded resource."""
+    pdf = await ctx.request_context.lifespan_context.service.get_fast_input_document(upload_id)
+    return types.CallToolResult(
+        content=[
+            types.EmbeddedResource(
+                resource=types.BlobResourceContents(
+                    uri=f"billit://fast-input/{upload_id}/pdf/{quote(pdf.filename, safe='')}",
+                    mime_type=pdf.mime_type,
+                    blob=pdf.content_base64,
+                )
+            )
+        ],
+        structured_content={
+            "upload_id": upload_id,
+            **pdf.model_dump(exclude={"content_base64"}),
+        },
+    )
+
+
+@mcp.tool()
+async def preview_fast_input_purchase_invoice(
+    upload_id: Annotated[int, Field(gt=0)],
+    invoice: FastInputInvoiceInput,
+    ctx: Context[AppContext],
+) -> FastInputInvoicePreview:
+    """Read-only review for booking one queued PDF as an incoming purchase invoice.
+
+    Read the PDF first. Supply its reviewed invoice fields and an existing supplier PartyID.
+    Show the proposed expense and queue removal to the user for approval. The preview validates
+    the line total and checks for an existing bill with the same supplier and invoice number.
+    """
+    service = ctx.request_context.lifespan_context.service
+    return await service.preview_fast_input_purchase_invoice(upload_id, invoice)
+
+
+@mcp.tool()
+async def save_fast_input_purchase_invoice(
+    upload_id: Annotated[int, Field(gt=0)],
+    invoice: FastInputInvoiceInput,
+    preview_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+    ctx: Context[AppContext],
+) -> FastInputSaveResult:
+    """Save one approved queued PDF as a purchase invoice and remove the verified upload.
+
+    Call preview_fast_input_purchase_invoice, show the details, and obtain approval before this
+    write. Pass the exact previewed arguments and revision. This creates a Cost invoice, verifies
+    the saved invoice and original PDF, then removes only the matching Fast Input upload. An
+    existing identical invoice can be reused. It does not send or pay the invoice. Review any
+    verification or cleanup failure in Billit before retrying.
+    """
+    service = ctx.request_context.lifespan_context.service
+    return await service.save_fast_input_purchase_invoice(
+        upload_id,
+        invoice,
+        preview_revision=preview_revision,
     )
