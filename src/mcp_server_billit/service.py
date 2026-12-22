@@ -159,9 +159,15 @@ class BillitService:
             ]
         except ValidationError:
             raise BillitServerError("Billit returned an invalid Fast Input entry.") from None
-        if len({item.upload_id for item in items}) != len(items):
-            raise BillitServerError("Billit returned repeated Fast Input upload IDs.")
-        return items
+        # Billit can repeat identical rows in the queue. Each UploadID is one delete target.
+        entries_by_id: dict[int, FastInputItem] = {}
+        for item in items:
+            previous = entries_by_id.setdefault(item.upload_id, item)
+            if previous != item:
+                raise BillitServerError(
+                    f"Billit returned conflicting records for Fast Input upload {item.upload_id}."
+                )
+        return list(entries_by_id.values())
 
     async def list_fast_input_documents(
         self,

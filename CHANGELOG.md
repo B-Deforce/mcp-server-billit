@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented here.
 
+## 0.8.1
+
+- Deduplicate identical Fast Input entries by upload ID. Conflicting entries stop processing.
+
 ## 0.8.0
 
 - List Fast Input uploads, read the original PDF and preview a purchase invoice.
