@@ -7,7 +7,7 @@ import base64
 import binascii
 import unicodedata
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from hashlib import sha256
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -219,6 +219,13 @@ class BillitService:
             raise BillitSafetyError(
                 "The lines, including VAT rounded per line, must sum to the PDF total."
             )
+        if invoice.expected_vat is not None:
+            calculated_excl = sum(
+                (line.quantity * line.unit_price_excl).quantize(cents, rounding=ROUND_HALF_UP)
+                for line in invoice.lines
+            )
+            if calculated_total - calculated_excl != invoice.expected_vat:
+                raise BillitSafetyError("The line VAT must sum to the stated invoice VAT.")
 
         pdf = await self.get_fast_input_document(upload_id)
         supplier = await self.client.get_party_raw(invoice.supplier_id)
@@ -231,6 +238,10 @@ class BillitService:
         ):
             raise BillitSafetyError("The specified PartyID could not be verified as a supplier.")
         vat = supplier.get("VATNumber") or None
+        account = str(supplier.get("GLAccountCode") or "")
+        ventilation = str(supplier.get("VentilationCode") or "")
+        default_account = int(account) if account.isdecimal() else None
+        default_ventilation = ventilation if ventilation.isdecimal() else None
 
         existing = await self.client.find_supplier_invoices_by_number_raw(
             invoice.invoice_number,
@@ -260,6 +271,8 @@ class BillitService:
                     digest,
                     name,
                     vat,
+                    default_account,
+                    default_ventilation,
                     invoice.model_dump_json(),
                 )
             ).encode()
@@ -270,6 +283,8 @@ class BillitService:
             filename=pdf.filename,
             supplier_name=name,
             supplier_vat_number=vat,
+            supplier_account_code=default_account,
+            supplier_ventilation_code=default_ventilation,
             invoice=invoice,
             existing_order_id=existing_order_id,
             preview_revision=revision,
@@ -306,6 +321,12 @@ class BillitService:
                 or not saved.pdf.file_id
             ):
                 raise BillitVerificationError("The expense fields did not match the preview.")
+            try:
+                self._verify_fast_input_accounting(raw, invoice)
+            except (ValueError, InvalidOperation):
+                raise BillitVerificationError(
+                    "Billit returned invalid accounting fields."
+                ) from None
             attached = await self._download_pdf(
                 saved.pdf.file_id,
                 reference_filename=saved.pdf.filename,
@@ -313,11 +334,52 @@ class BillitService:
             )
             if base64.b64decode(attached.content_base64) != base64.b64decode(source.content_base64):
                 raise BillitVerificationError("The saved expense did not contain the original PDF.")
+        except BillitVerificationError as exc:
+            raise BillitVerificationError(
+                f"Expense {order_id}: {exc} The Fast Input upload was not removed."
+            ) from None
         except (BillitError, ValueError, KeyError):
             raise BillitVerificationError(
                 f"Expense {order_id} could not be verified as matching the proposed expense "
                 "and original PDF. The Fast Input upload was not removed. Review it in Billit."
             ) from None
+
+    @staticmethod
+    def _verify_fast_input_accounting(
+        raw: dict[str, object],
+        invoice: FastInputInvoiceInput,
+    ) -> None:
+        for key, expected in (
+            ("AccountCode", invoice.account_code),
+            ("VentilationCode", invoice.ventilation_code),
+        ):
+            if expected is None:
+                continue
+            if str(raw.get(key)) != str(expected):
+                raise BillitVerificationError(f"Billit did not save the previewed {key}.")
+            lines = raw.get("OrderLines") or raw.get("Orderlines")
+            if isinstance(lines, list) and any(
+                isinstance(line, dict)
+                and line.get(key) is not None
+                and str(line[key]) != str(expected)
+                for line in lines
+            ):
+                raise BillitVerificationError(f"Billit returned a conflicting line {key}.")
+        if (
+            invoice.expected_vat is not None
+            and Decimal(str(raw.get("TotalVAT"))) != invoice.expected_vat
+        ):
+            raise BillitVerificationError("Billit did not save the previewed VAT amount.")
+        payment = invoice.recorded_payment
+        if payment is None:
+            return
+        if (
+            raw.get("Paid") is not True
+            or datetime.fromisoformat(str(raw.get("PaidDate"))).date() != payment.paid_date
+            or raw.get("PaymentMethod") != payment.method.value
+            or Decimal(str(raw.get("ToPay"))) != 0
+        ):
+            raise BillitVerificationError("Billit did not save the full payment as previewed.")
 
     async def save_fast_input_purchase_invoice(
         self,
@@ -353,6 +415,10 @@ class BillitService:
                 invoice_number=invoice.invoice_number,
                 created=created,
                 queue_removed=False,
+                verified_account_code=invoice.account_code,
+                verified_ventilation_code=invoice.ventilation_code,
+                verified_vat=invoice.expected_vat,
+                verified_recorded_payment=invoice.recorded_payment,
             )
             try:
                 items = await self._fast_input_items()

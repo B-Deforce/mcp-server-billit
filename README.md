@@ -533,7 +533,13 @@ This workflow handles PDF purchase invoices with an existing supplier and line t
 to the stated gross total using per-line VAT rounding. The tool compares the stored expense and
 PDF before deleting the queue item. A matching existing expense can be reused after verification.
 If Billit cannot verify the save or cleanup, review the expense and queue in Billit before retrying.
-The operation does not approve, pay or send the expense.
+Supply `account_code`, `ventilation_code` and `expected_vat` when those values have been
+reviewed. For an invoice already paid in full, supply `recorded_payment` with the payment date
+and Billit method. Billit uses `Visa` for Visa, Mastercard and Amex. These values are part of
+the approved preview and must match Billit's readback before queue removal. This records an
+existing payment without transferring money or matching a bank transaction.
+See the [payment methods](https://docs.billit.be/docs/paymentmethod) and
+[purchase VAT codes](https://docs.billit.be/docs/ventilation-codes-for-cost-invoices).
 
 See the [queue API](https://api.billit.be/swagger/docs/v1) and
 [order / PDF reference](https://docs.billit.be/reference/order-1).

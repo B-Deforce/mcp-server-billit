@@ -343,6 +343,11 @@ class CreatedInvoice(APIModel):
     sent: bool = False
 
 
+class RecordedPurchasePayment(APIModel):
+    paid_date: date = Field(description="Date the supplier received the existing full payment.")
+    method: PaymentMethod = Field(description="Use Visa for Visa, Mastercard or Amex in Billit.")
+
+
 class FastInputInvoiceInput(APIModel):
     supplier_id: int = Field(gt=0, description="Existing Billit supplier PartyID.")
     invoice_number: str = Field(min_length=1, max_length=100)
@@ -352,6 +357,10 @@ class FastInputInvoiceInput(APIModel):
     expected_total: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     lines: list[CreateInvoiceLine] = Field(min_length=1, max_length=500)
     payment_reference: str | None = Field(default=None, max_length=250)
+    account_code: int | None = Field(default=None, gt=0, le=2147483647)
+    ventilation_code: str | None = Field(default=None, pattern=r"^[0-9]{1,10}$")
+    expected_vat: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    recorded_payment: RecordedPurchasePayment | None = None
 
     @field_validator("invoice_number", mode="before")
     @classmethod
@@ -371,6 +380,8 @@ class FastInputInvoicePreview(APIModel):
     filename: str
     supplier_name: str
     supplier_vat_number: str | None = None
+    supplier_account_code: int | None = None
+    supplier_ventilation_code: str | None = None
     invoice: FastInputInvoiceInput
     existing_order_id: int | None = None
     preview_revision: str
@@ -383,3 +394,7 @@ class FastInputSaveResult(APIModel):
     created: bool
     queue_removed: bool
     cleanup_error: str | None = None
+    verified_account_code: int | None = None
+    verified_ventilation_code: str | None = None
+    verified_vat: Decimal | None = None
+    verified_recorded_payment: RecordedPurchasePayment | None = None
